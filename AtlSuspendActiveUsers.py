@@ -1,26 +1,36 @@
 #!/usr/bin/env python3
 """
-AtlUserSuspend
+AtlSuspendActiveUsers
 
 Suspend all ACTIVE managed Atlassian Cloud accounts whose "Last active date"
 is before a specified cutoff date.
 
 Authentication:
-  Expects a bearer token in the ATLASSIAN_TOKEN environment variable.
-  Expects org ID via --org flag or ATLASSIAN_ORG environment variable.
+    Use --token / --atlassian-token or ATLASSIAN_TOKEN for Organization API calls.
+    Use --site or ATLASSIAN_SITE for the Atlassian site URL.
+    Site API calls require --jira-email and --jira-pat, or JIRA_EMAIL and JIRA_PAT.
+    CLI values take precedence over their corresponding environment variables.
+    Use --org / -o or ATLASSIAN_ORG for the organization ID.
 
 Usage examples:
   # suspend all active accounts last active before 01.01.2023
-  python AtlUserSuspend.py -d 01.01.2023
+    python AtlSuspendActiveUsers.py -d 01.01.2023
 
   # dry-run to preview what would be suspended
-  python AtlUserSuspend.py -d 01.01.2023 --dry-run
+    python AtlSuspendActiveUsers.py -d 01.01.2023 --dry-run
 
   # specify org and output file
-  python AtlUserSuspend.py --org YOUR_ORG_ID -d 01.06.2024 --out suspended.csv
+    python AtlSuspendActiveUsers.py --org YOUR_ORG_ID -d 01.06.2024 --out suspended.csv
+
+    # provide authentication and site configuration on the command line
+    python AtlSuspendActiveUsers.py --token TOKEN --site example.atlassian.net --jira-email admin@example.com --jira-pat PAT -d 01.01.2023
 
   # exclude specific domains from suspension
-  python AtlUserSuspend.py -d 01.01.2023 --exclude-domain example.com --exclude-domain corp.example.com
+    python AtlSuspendActiveUsers.py -d 01.01.2023 --exclude-domain example.com --exclude-domain corp.example.com
+
+Options: --token/--atlassian-token, --site, --jira-email, --jira-pat, --org/-o,
+    -d/--before-date, -f/--file, --exclude-domain, --include-never-active,
+    --include-invited, --out, and --dry-run. Use --help for details.
 """
 import argparse
 import base64
@@ -46,11 +56,16 @@ SITE_PRODUCT_GROUPS = (
 )
 
 
-def get_site_base_url() -> str:
+def get_config_value(cli_value, env_name: str) -> str:
+    """Resolve a CLI setting before its environment-variable fallback."""
+    return (cli_value or os.getenv(env_name) or "").strip()
+
+
+def get_site_base_url(site=None) -> str:
     """Return the Atlassian base URL from ATLASSIAN_SITE."""
-    raw_site = (os.getenv("ATLASSIAN_SITE") or "").strip()
+    raw_site = get_config_value(site, "ATLASSIAN_SITE")
     if not raw_site:
-        raise ValueError("Required environment variable ATLASSIAN_SITE is not set or is empty.")
+        raise ValueError("Atlassian site is required. Provide --site or set ATLASSIAN_SITE.")
     if raw_site.startswith("http://") or raw_site.startswith("https://"):
         return raw_site.rstrip("/")
     return f"https://{raw_site.rstrip('/')}"
@@ -89,37 +104,25 @@ def create_request_session() -> requests.Session:
     return session
 
 
-def get_required_env(name: str) -> str:
-    value = (os.getenv(name) or "").strip()
-    if not value:
-        raise ValueError(f"Required environment variable {name} is not set or is empty.")
-    return value
-
-
-def get_org_auth_header() -> dict:
+def get_org_auth_header(token=None) -> dict:
     """Auth for api.atlassian.com (org admin API) — always Bearer token."""
-    token = (os.getenv("ATLASSIAN_TOKEN") or "").strip()
+    token = get_config_value(token, "ATLASSIAN_TOKEN")
     if not token:
-        print("Error: ATLASSIAN_TOKEN is required for org admin API calls.", file=sys.stderr)
+        print("Error: Organization API token is required. Provide --token or --atlassian-token, or set ATLASSIAN_TOKEN.", file=sys.stderr)
         sys.exit(2)
     return {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
 
 
-def get_site_auth_header() -> dict:
-    """Auth for site-level APIs (Jira/Confluence) — Basic with PAT when present."""
-    jira_email = (os.getenv("JIRA_EMAIL") or "").strip()
-    jira_pat = (os.getenv("JIRA_PAT") or "").strip()
-    if jira_email and jira_pat:
-        credentials = f"{jira_email}:{jira_pat}".encode("utf-8")
-        encoded = base64.b64encode(credentials).decode("ascii")
-        return {"Authorization": f"Basic {encoded}", "Content-Type": "application/json"}
-
-    token = (os.getenv("ATLASSIAN_TOKEN") or "").strip()
-    if token:
-        return {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
-
-    print("Error: No auth credentials available for site API.", file=sys.stderr)
-    sys.exit(2)
+def get_site_auth_header(jira_email=None, jira_pat=None) -> dict:
+    """Auth for site-level APIs using Jira email and API token credentials."""
+    jira_email = get_config_value(jira_email, "JIRA_EMAIL")
+    jira_pat = get_config_value(jira_pat, "JIRA_PAT")
+    if not jira_email or not jira_pat:
+        print("Error: Jira site API credentials are required. Provide --jira-email and --jira-pat, or set JIRA_EMAIL and JIRA_PAT.", file=sys.stderr)
+        sys.exit(2)
+    credentials = f"{jira_email}:{jira_pat}".encode("utf-8")
+    encoded = base64.b64encode(credentials).decode("ascii")
+    return {"Authorization": f"Basic {encoded}", "Content-Type": "application/json"}
 
 
 def request_with_retries(session, method, url, headers=None, params=None, json=None, timeout=20):
@@ -133,7 +136,16 @@ def request_with_retries(session, method, url, headers=None, params=None, json=N
     }
     if json is not None:
         request_kwargs["json"] = json
-    return session.request(method, url, **request_kwargs)
+    response = session.request(method, url, **request_kwargs)
+    if url.startswith(f"{ADMIN_API_BASE_URL}/") and response.status_code in (401, 403):
+        error(
+            f"Organization API authorization failed (HTTP {response.status_code}). "
+            "The token may be invalid or may lack access to the specified organization ID. "
+            "An Atlassian Organization API key is required; create one in "
+            "admin.atlassian.com > Settings > API keys."
+        )
+        sys.exit(2)
+    return response
 
 
 def is_service_account_job_title(job_title: str) -> bool:
@@ -175,10 +187,10 @@ def get_user_profile(account_id, headers, session=None):
     return jt if jt is not None else ""
 
 
-def search_site_user(email, headers, session=None):
+def search_site_user(email, headers, session=None, site=None):
     """Find a site user by exact, case-insensitive email address."""
     email = email.strip()
-    url = f"{get_site_base_url()}/rest/api/3/user/search"
+    url = f"{get_site_base_url(site)}/rest/api/3/user/search"
     try:
         resp = request_with_retries(
             session,
@@ -297,9 +309,9 @@ def load_all_org_users(org_id, headers, session=None):
     return all_users
 
 
-def load_all_site_users(headers, session=None):
+def load_all_site_users(headers, session=None, site=None):
     """Paginate Jira site users to discover accounts absent from the org list."""
-    url = f"{get_site_base_url()}/rest/api/3/users/search"
+    url = f"{get_site_base_url(site)}/rest/api/3/users/search"
     all_users = []
     start_at = 0
     max_results = 1000
@@ -354,9 +366,9 @@ def load_all_site_users(headers, session=None):
     return all_users
 
 
-def load_all_product_group_users(headers, session=None):
+def load_all_product_group_users(headers, session=None, site=None):
     """Paginate product access groups to discover external site accounts."""
-    url = f"{get_site_base_url()}/rest/api/3/group/member"
+    url = f"{get_site_base_url(site)}/rest/api/3/group/member"
     all_users = []
     max_results = 50
 
@@ -545,20 +557,27 @@ def result_for(user, action, reason=""):
 
 def main():
     p = argparse.ArgumentParser(
-        description="AtlUserSuspend: suspend active Atlassian accounts by date or CSV input",
+        description="AtlSuspendActiveUsers: suspend active Atlassian accounts by date or CSV input",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Examples:\n"
-            "  python AtlUserSuspend.py -d 01.01.2023\n"
-            "  python AtlUserSuspend.py -d 01.01.2023 --dry-run\n"
-            "  python AtlUserSuspend.py -d 01.06.2024 --out suspended.csv\n"
-            "  python AtlUserSuspend.py -d 01.01.2023 --exclude-domain example.com\n"
-            "  python AtlUserSuspend.py -d 01.01.2023 --include-never-active\n"
-            "  python AtlUserSuspend.py -d 01.01.2023 --include-invited\n"
-            "  python AtlUserSuspend.py --file users.csv --dry-run\n"
+            "  python AtlSuspendActiveUsers.py -d 01.01.2023\n"
+            "  python AtlSuspendActiveUsers.py -d 01.01.2023 --dry-run\n"
+            "  python AtlSuspendActiveUsers.py --file users.csv --dry-run\n"
+            "  python AtlSuspendActiveUsers.py --token TOKEN --site example.atlassian.net --jira-email admin@example.com --jira-pat PAT -d 01.01.2023\n"
+            "CLI authentication and site options override their matching environment variables.\n"
+            "Environment fallbacks: ATLASSIAN_TOKEN, ATLASSIAN_SITE, JIRA_EMAIL, JIRA_PAT, ATLASSIAN_ORG.\n"
         )
     )
-    p.add_argument('--org', required=False,
+    p.add_argument('--token', '--atlassian-token', dest='token',
+                   help='Organization API bearer token (or set ATLASSIAN_TOKEN)')
+    p.add_argument('--site',
+                   help='Atlassian site hostname or URL (or set ATLASSIAN_SITE)')
+    p.add_argument('--jira-email',
+                   help='Jira account email for site API calls (or set JIRA_EMAIL)')
+    p.add_argument('--jira-pat',
+                   help='Jira API token for site API calls (or set JIRA_PAT)')
+    p.add_argument('-o', '--org', required=False,
                    help='Organization ID (or set ATLASSIAN_ORG env var)')
     mode = p.add_mutually_exclusive_group(required=True)
     mode.add_argument('-d', '--before-date',
@@ -597,18 +616,18 @@ def main():
     org_id = (args.org or os.getenv("ATLASSIAN_ORG") or "").strip()
     if not org_id:
         print("Error: Org ID required. Provide --org or set ATLASSIAN_ORG env var.", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(2)
     if not args.org and os.getenv("ATLASSIAN_ORG"):
         warn("--org not provided, using ATLASSIAN_ORG from environment")
 
     try:
-        get_required_env("ATLASSIAN_SITE")
+        site = get_site_base_url(args.site)
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(2)
 
-    org_headers = get_org_auth_header()
-    site_headers = get_site_auth_header()
+    org_headers = get_org_auth_header(args.token)
+    site_headers = get_site_auth_header(args.jira_email, args.jira_pat)
     session = create_request_session()
 
     # File mode searches the Jira site directly; date mode combines org and site discovery.
@@ -617,8 +636,8 @@ def main():
     else:
         print(f"Loading all organization users from org {org_id}...")
         org_users = load_all_org_users(org_id, org_headers, session=session)
-        site_users = load_all_site_users(site_headers, session=session)
-        group_users = load_all_product_group_users(site_headers, session=session)
+        site_users = load_all_site_users(site_headers, session=session, site=site)
+        group_users = load_all_product_group_users(site_headers, session=session, site=site)
         all_users = merge_org_users(org_users, site_users, group_users)
         if not all_users:
             print("No users found in org.")
@@ -637,7 +656,7 @@ def main():
 
     if args.file:
         for email in requested_emails:
-            user = search_site_user(email, site_headers, session=session)
+            user = search_site_user(email, site_headers, session=session, site=site)
             if not user:
                 skipped_not_found += 1
                 results.append(result_for({"email": email}, "skipped", "User not found"))

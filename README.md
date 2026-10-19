@@ -9,9 +9,12 @@ Prerequisites
 -------------
 - Python 3.8+ (3.11 recommended)
 - requests library (pip install requests)
-- ATLASSIAN_TOKEN environment variable containing a valid Atlassian bearer token for the org admin API (`api.atlassian.com`)
-- JIRA_EMAIL and JIRA_PAT environment variables for site-level Jira/Confluence API auth when needed
-- Org ID provided via --org or ATLASSIAN_ORG environment variable
+- Organization API token: `--token` / `--atlassian-token` or `ATLASSIAN_TOKEN`
+- Atlassian site: `--site` or `ATLASSIAN_SITE`
+- Jira site API credentials: `--jira-email` and `--jira-pat`, or `JIRA_EMAIL` and `JIRA_PAT`
+- Org ID: `--org` / `-o` or `ATLASSIAN_ORG`
+
+For each setting, a command-line value takes precedence over its matching environment variable. Jira site API calls require both Jira credentials; the Organization API token is not used for site authentication. Missing required configuration exits with code 2.
 
 Quick examples
 --------------
@@ -30,19 +33,28 @@ Quick examples
 - Specify org and output CSV:
   python AtlSuspendActiveUsers.py --org YOUR_ORG_ID -d 01.06.2024 --out suspended.csv
 
+- Provide authentication and site settings on the command line:
+  python AtlSuspendActiveUsers.py --token TOKEN --site example.atlassian.net --jira-email admin@example.com --jira-pat PAT -d 01.01.2023
+
 - Exclude domains from suspension:
-  python AtlSuspendActiveUsers.py -d 01.01.2023 --exclude-domain example.com --exclude-domain example.com
+  python AtlSuspendActiveUsers.py -d 01.01.2023 --exclude-domain example.com --exclude-domain corp.example.com
 
 Arguments (summary)
 -------------------
 - -d, --before-date    Cutoff date in DD.MM.YYYY. Accounts last active BEFORE this date are candidates.
 - -f, --file           CSV containing one email address per row, without a header. Mutually exclusive with --before-date.
 - --org                Atlassian organization ID (or set ATLASSIAN_ORG env var)
+- --token, --atlassian-token  Organization API token (or set ATLASSIAN_TOKEN)
+- --site               Atlassian site hostname or URL (or set ATLASSIAN_SITE)
+- --jira-email         Jira account email for site API calls (or set JIRA_EMAIL)
+- --jira-pat           Jira API token for site API calls (or set JIRA_PAT)
 - --exclude-domain     Exclude one or more domains from suspension (can be repeated)
 - --include-never-active  Include accounts with no last_active value
 - --include-invited  Include invited accounts, including invited accounts with no last_active value
 - --out                Output CSV path (default: atl_suspended_users.csv)
 - --dry-run            Do not perform suspensions; show what would be done
+
+Use `python AtlSuspendActiveUsers.py --help` for the complete option list. If an Organization API request returns HTTP 401 or 403, the script exits cleanly with guidance to check the Organization API key and organization access.
 
 Behavior notes
 --------------

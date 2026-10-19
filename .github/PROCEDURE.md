@@ -10,8 +10,8 @@
 
 ## Git & Repository Workflow
 4. Before making any changes, run `git pull` to ensure the local repository is up to date with the remote. Use the repo path from the ticket.
-5. Implement everything required end to end. Never hardcode credentials, site URLs, or domain names — always use ATLASSIAN_SITE, JIRA_EMAIL, JIRA_PAT environment variables.
-6. Validate all required environment variables at script startup. If any are missing, print a clear error message and exit with a non-zero code. Never pass `None` or empty strings to API calls.
+5. Implement everything required end to end. Never hardcode credentials, site URLs, or domain names — use the supported CLI options with their ATLASSIAN_SITE, JIRA_EMAIL, and JIRA_PAT environment-variable fallbacks.
+6. Validate all required configuration at startup. If any required CLI option or environment fallback is missing, print a clear error message and exit with a non-zero code. Never pass `None` or empty strings to API calls.
 7. Verify the script runs without errors (syntax check or dry-run) before committing.
 8. Commit and push changes to the GitHub remote and ensure the local copy of the repository is up to date. Use the repo path from the ticket.
 
@@ -94,7 +94,10 @@ The script supports either date-based selection or a CSV selection, but not both
 ```text
 python AtlSuspendActiveUsers.py --before-date 01.01.2023
 python AtlSuspendActiveUsers.py --file users.csv --dry-run
+python AtlSuspendActiveUsers.py --token TOKEN --site example.atlassian.net --jira-email admin@example.com --jira-pat PAT --file users.csv --dry-run
 ```
+
+Authentication and site configuration can be supplied with `--token` / `--atlassian-token`, `--site`, `--jira-email`, and `--jira-pat`; their environment fallbacks are `ATLASSIAN_TOKEN`, `ATLASSIAN_SITE`, `JIRA_EMAIL`, and `JIRA_PAT`. CLI values take precedence over corresponding environment variables. Site API requests require both Jira email and Jira API token; the organization bearer token is never used for Jira site authentication. Organization ID is supplied with `--org` / `-o` or `ATLASSIAN_ORG`. Missing required configuration exits with code 2.
 
 The CSV must contain one email address per row, without a header. UTF-8 and UTF-8-BOM files are accepted; whitespace is stripped and blank rows are ignored. Date mode combines managed organization users from `GET /admin/v1/orgs/{org_id}/users` with Jira site users from `GET /rest/api/3/users/search` and product access group members from `GET /rest/api/3/group/member`, merging records by account ID. Organization responses use `links.next` pagination; site and group responses use paginated requests. Site and group users without a visible email are retained with `<account_id>@external.atlassian`; app principals, JSM portal customers, and IDs beginning with `qm:` are excluded because they cannot be suspended through organization APIs. File mode skips organization-user pagination and looks up each email through `GET /rest/api/3/user/search?query=...`. A populated `emailAddress` must match exactly, case-insensitively; if Atlassian redacts it, the returned search result is associated with the queried email. Managed accounts, including Jira `accountType="atlassian"`, are suspended through the lifecycle API; external/unmanaged and invited accounts use `POST /admin/v1/orgs/{org_id}/directory/users/{account_id}/suspend-access`. Invited accounts are selected only with `--include-invited`, including when never active. If lifecycle disable returns the verified-org-admin HTTP 403, suspension falls back to the organization directory endpoint. External profile checks tolerate HTTP 403 because those profiles are not organization-managed. HTTP 409 suspension responses are recorded as billing-administrator conflicts and do not stop later candidates. Accounts with an account ID receive a profile lookup before suspension so service-account job titles are checked consistently. Missing users are recorded as `User not found`.
 
