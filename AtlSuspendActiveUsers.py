@@ -479,12 +479,15 @@ def suspend_user(org_id, user, headers, dry_run=False, session=None):
     if resp.status_code in (200, 204):
         return True, ""
 
-    if (
-        resp.status_code == 403
-        and url == lifecycle_url
-        and "verified org admin" in resp.text.lower()
-    ):
-        warn(f"  Lifecycle suspension denied for {account_id}; trying directory suspension.")
+    if resp.status_code == 403 and url == lifecycle_url:
+        response_text = resp.text.lower()
+        if "scim" in response_text or "externaldirectory" in response_text:
+            reason = "SCIM-managed or external-directory account"
+        elif "verified org admin" in response_text:
+            reason = "verified organization administrator"
+        else:
+            reason = "HTTP 403"
+        warn(f"  Lifecycle suspension denied for {account_id} ({reason}); trying directory suspension.")
         try:
             resp = request_with_retries(
                 session, "POST", directory_url, headers=headers, timeout=20
