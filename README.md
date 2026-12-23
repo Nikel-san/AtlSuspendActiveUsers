@@ -9,8 +9,8 @@ Prerequisites
 -------------
 - Python 3.8+ (3.11 recommended)
 - requests library (pip install requests)
-- Organization API token: `--token` / `--atlassian-token` or `ATLASSIAN_TOKEN`
-- Atlassian site: `--site` or `ATLASSIAN_SITE`
+- Organization API token: `-t` / `--token` or `ATLASSIAN_TOKEN`
+- Atlassian site: `-s` / `--site` or `ATLASSIAN_SITE`
 - Jira site API credentials: `--jira-email` and `--jira-pat`, or `JIRA_EMAIL` and `JIRA_PAT`
 - Org ID: `--org` / `-o` or `ATLASSIAN_ORG`
 
@@ -34,7 +34,7 @@ Quick examples
   python AtlSuspendActiveUsers.py --org YOUR_ORG_ID -d 01.06.2024 --out suspended.csv
 
 - Provide authentication and site settings on the command line:
-  python AtlSuspendActiveUsers.py --token TOKEN --site example.atlassian.net --jira-email admin@example.com --jira-pat PAT -d 01.01.2023
+  python AtlSuspendActiveUsers.py -t TOKEN -s example.atlassian.net --jira-email admin@example.com --jira-pat PAT -d 01.01.2023
 
 - Exclude domains from suspension:
   python AtlSuspendActiveUsers.py -d 01.01.2023 --exclude-domain example.com --exclude-domain corp.example.com
@@ -44,8 +44,8 @@ Arguments (summary)
 - -d, --before-date    Cutoff date in DD.MM.YYYY. Accounts last active BEFORE this date are candidates.
 - -f, --file           CSV containing one email address per row, without a header. Mutually exclusive with --before-date.
 - --org                Atlassian organization ID (or set ATLASSIAN_ORG env var)
-- --token, --atlassian-token  Organization API token (or set ATLASSIAN_TOKEN)
-- --site               Atlassian site hostname or URL (or set ATLASSIAN_SITE)
+- -t, --token          Organization API token (or set ATLASSIAN_TOKEN)
+- -s, --site           Atlassian site hostname or URL (or set ATLASSIAN_SITE)
 - --jira-email         Jira account email for site API calls (or set JIRA_EMAIL)
 - --jira-pat           Jira API token for site API calls (or set JIRA_PAT)
 - --exclude-domain     Exclude one or more domains from suspension (can be repeated)

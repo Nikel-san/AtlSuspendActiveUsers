@@ -6,8 +6,8 @@ Suspend all ACTIVE managed Atlassian Cloud accounts whose "Last active date"
 is before a specified cutoff date.
 
 Authentication:
-    Use --token / --atlassian-token or ATLASSIAN_TOKEN for Organization API calls.
-    Use --site or ATLASSIAN_SITE for the Atlassian site URL.
+    Use -t / --token or ATLASSIAN_TOKEN for Organization API calls.
+    Use -s / --site or ATLASSIAN_SITE for the Atlassian site URL.
     Site API calls require --jira-email and --jira-pat, or JIRA_EMAIL and JIRA_PAT.
     CLI values take precedence over their corresponding environment variables.
     Use --org / -o or ATLASSIAN_ORG for the organization ID.
@@ -23,12 +23,12 @@ Usage examples:
     python AtlSuspendActiveUsers.py --org YOUR_ORG_ID -d 01.06.2024 --out suspended.csv
 
     # provide authentication and site configuration on the command line
-    python AtlSuspendActiveUsers.py --token TOKEN --site example.atlassian.net --jira-email admin@example.com --jira-pat PAT -d 01.01.2023
+    python AtlSuspendActiveUsers.py -t TOKEN -s example.atlassian.net --jira-email admin@example.com --jira-pat PAT -d 01.01.2023
 
   # exclude specific domains from suspension
     python AtlSuspendActiveUsers.py -d 01.01.2023 --exclude-domain example.com --exclude-domain corp.example.com
 
-Options: --token/--atlassian-token, --site, --jira-email, --jira-pat, --org/-o,
+Options: -t/--token, -s/--site, --jira-email, --jira-pat, --org/-o,
     -d/--before-date, -f/--file, --exclude-domain, --include-never-active,
     --include-invited, --out, and --dry-run. Use --help for details.
 """
@@ -108,7 +108,7 @@ def get_org_auth_header(token=None) -> dict:
     """Auth for api.atlassian.com (org admin API) — always Bearer token."""
     token = get_config_value(token, "ATLASSIAN_TOKEN")
     if not token:
-        print("Error: Organization API token is required. Provide --token or --atlassian-token, or set ATLASSIAN_TOKEN.", file=sys.stderr)
+        print("Error: Organization API token is required. Provide -t/--token or set ATLASSIAN_TOKEN.", file=sys.stderr)
         sys.exit(2)
     return {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
 
@@ -567,14 +567,14 @@ def main():
             "  python AtlSuspendActiveUsers.py -d 01.01.2023\n"
             "  python AtlSuspendActiveUsers.py -d 01.01.2023 --dry-run\n"
             "  python AtlSuspendActiveUsers.py --file users.csv --dry-run\n"
-            "  python AtlSuspendActiveUsers.py --token TOKEN --site example.atlassian.net --jira-email admin@example.com --jira-pat PAT -d 01.01.2023\n"
+            "  python AtlSuspendActiveUsers.py -t TOKEN -s example.atlassian.net --jira-email admin@example.com --jira-pat PAT -d 01.01.2023\n"
             "CLI authentication and site options override their matching environment variables.\n"
             "Environment fallbacks: ATLASSIAN_TOKEN, ATLASSIAN_SITE, JIRA_EMAIL, JIRA_PAT, ATLASSIAN_ORG.\n"
         )
     )
-    p.add_argument('--token', '--atlassian-token', dest='token',
+    p.add_argument('-t', '--token', dest='token',
                    help='Organization API bearer token (or set ATLASSIAN_TOKEN)')
-    p.add_argument('--site',
+    p.add_argument('-s', '--site',
                    help='Atlassian site hostname or URL (or set ATLASSIAN_SITE)')
     p.add_argument('--jira-email',
                    help='Jira account email for site API calls (or set JIRA_EMAIL)')
