@@ -34,10 +34,12 @@ Options: -t/--token, -s/--site, --jira-email, --jira-pat, --org/-o,
 """
 import argparse
 import base64
+import calendar
 import csv
 import os
+import re
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -246,6 +248,68 @@ def parse_last_active(last_active_str):
         return parsed.astimezone(timezone.utc)
     except (ValueError, TypeError):
         return None
+
+
+def subtract_calendar_months(value, months):
+    """Subtract whole calendar months while clamping to the final valid day."""
+    month_index = value.year * 12 + value.month - 1 - months
+    year, month_zero_based = divmod(month_index, 12)
+    month = month_zero_based + 1
+    day = min(value.day, calendar.monthrange(year, month)[1])
+    return value.replace(year=year, month=month, day=day)
+
+
+def resolve_cutoff_date(value, now=None):
+    """Resolve an explicit DD.MM.YYYY date or a relative UTC offset."""
+    raw_value = (value or "").strip()
+    if not raw_value:
+        raise ValueError("Cutoff date is required.")
+
+    try:
+        return datetime.strptime(raw_value, "%d.%m.%Y").replace(tzinfo=timezone.utc)
+    except ValueError:
+        pass
+
+    if now is None:
+        now = datetime.now(timezone.utc)
+    elif now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    else:
+        now = now.astimezone(timezone.utc)
+
+    natural_match = re.fullmatch(
+        r"(?P<amount>\d+)\s*(?P<unit>days?|d|weeks?|w|months?|m|years?|y)(?:\s+ago)?",
+        raw_value,
+        re.IGNORECASE,
+    )
+    compact_match = re.fullmatch(
+        r"(?P<amount>\d+)(?P<unit>d|w|m|y)",
+        raw_value,
+        re.IGNORECASE,
+    )
+    match = natural_match or compact_match
+    if not match:
+        raise ValueError(
+            f"Invalid date '{raw_value}'. Use DD.MM.YYYY (for example 01.09.2026), "
+            "a natural relative phrase (for example '3 months ago' or '90 days'), "
+            "or compact notation (for example 3m or 90d)."
+        )
+
+    amount = int(match.group("amount"))
+    if amount < 1:
+        raise ValueError(
+            f"Invalid relative date '{raw_value}'. The offset amount must be greater than zero."
+        )
+    unit = match.group("unit").lower()
+    if unit.startswith("d"):
+        return now - timedelta(days=amount)
+    if unit.startswith("w"):
+        return now - timedelta(weeks=amount)
+    if unit.startswith("m"):
+        return subtract_calendar_months(now, amount)
+    if unit.startswith("y"):
+        return subtract_calendar_months(now, amount * 12)
+    raise ValueError(f"Invalid relative date '{raw_value}'.")
 
 
 def extract_last_active(record):
@@ -775,7 +839,7 @@ def main():
                    help='Organization ID (or set ATLASSIAN_ORG env var)')
     mode = p.add_mutually_exclusive_group(required=True)
     mode.add_argument('-d', '--before-date',
-                   help='Cutoff date in DD.MM.YYYY format. Accounts last active BEFORE this date will be suspended.')
+                   help='Cutoff as DD.MM.YYYY or relative offset (3 months ago, 90 days, 2w, 1y). Accounts last active BEFORE this date will be suspended.')
     mode.add_argument('-f', '--file',
                    help='CSV file containing one email address per row, without a header')
     p.add_argument('--exclude-domain', action='append', default=[],
@@ -791,11 +855,13 @@ def main():
     args = p.parse_args()
 
     cutoff_date = None
+    resolved_cutoff_description = None
     if args.before_date:
         try:
-            cutoff_date = datetime.strptime(args.before_date, "%d.%m.%Y").replace(tzinfo=timezone.utc)
-        except ValueError:
-            print(f"Error: Invalid date format '{args.before_date}'. Expected DD.MM.YYYY (e.g. 01.01.2023)", file=sys.stderr)
+            cutoff_date = resolve_cutoff_date(args.before_date)
+            resolved_cutoff_description = cutoff_date.strftime("%d.%m.%Y")
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
             sys.exit(2)
 
     requested_emails = []
@@ -904,7 +970,15 @@ def main():
 
     # Report
     action = "DRY RUN" if args.dry_run else "LIVE"
-    mode_description = f"emails from {args.file}" if args.file else f"last active before {args.before_date}"
+    if args.file:
+        mode_description = f"emails from {args.file}"
+    elif resolved_cutoff_description:
+        mode_description = (
+            f"last active before {resolved_cutoff_description} "
+            f"(resolved from '{args.before_date}')"
+        )
+    else:
+        mode_description = f"last active before {args.before_date}"
     print(f"\nSuspend mode [{action}]: suspending active accounts selected by {mode_description}")
     if exclude_domains:
         print(f"  Excluding domains: {', '.join(sorted(exclude_domains))}")

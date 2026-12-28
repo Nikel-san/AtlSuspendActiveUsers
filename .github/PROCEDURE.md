@@ -93,6 +93,8 @@ The script supports either date-based selection or a CSV selection, but not both
 
 ```text
 python AtlSuspendActiveUsers.py --before-date 01.01.2023
+python AtlSuspendActiveUsers.py --before-date "3 months ago" --dry-run
+python AtlSuspendActiveUsers.py --before-date 90d --dry-run
 python AtlSuspendActiveUsers.py --file users.csv --dry-run
 python AtlSuspendActiveUsers.py -t TOKEN -s example.atlassian.net --jira-email admin@example.com --jira-pat PAT --file users.csv --dry-run
 ```

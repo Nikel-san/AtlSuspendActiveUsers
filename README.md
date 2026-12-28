@@ -21,6 +21,10 @@ Quick examples
 - Suspend accounts last active before 01.01.2023 (live):
   python AtlSuspendActiveUsers.py -d 01.01.2023
 
+- Preview accounts last active before a relative cutoff:
+  python AtlSuspendActiveUsers.py -d "3 months ago" --dry-run
+  python AtlSuspendActiveUsers.py -d 90d --dry-run
+
 - Dry-run (preview only):
   python AtlSuspendActiveUsers.py -d 01.01.2023 --dry-run
 
@@ -41,7 +45,7 @@ Quick examples
 
 Arguments (summary)
 -------------------
-- -d, --before-date    Cutoff date in DD.MM.YYYY. Accounts last active BEFORE this date are candidates.
+- -d, --before-date    Cutoff date in DD.MM.YYYY or relative syntax: `3 months ago`, `90 days`, `2w`, `1y`. Accounts last active BEFORE this resolved date are candidates.
 - -f, --file           CSV containing one email address per row, without a header. Mutually exclusive with --before-date.
 - --org                Atlassian organization ID (or set ATLASSIAN_ORG env var)
 - -t, --token          Organization API token (or set ATLASSIAN_TOKEN)
