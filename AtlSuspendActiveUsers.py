@@ -467,29 +467,30 @@ def load_all_directory_users(org_id, headers, session=None):
 
 
 def get_admin_user_activity(org_id, account_id, headers, session=None):
-    """Fetch activity details for one account from organization or directory endpoints."""
+    """Fetch product activity dates for one account from the organization directory."""
     if not account_id:
         return None
-    endpoints = (
-        f"{ADMIN_API_BASE_URL}/orgs/{org_id}/users/{account_id}",
-        f"{ADMIN_API_BASE_URL}/orgs/{org_id}/directory/users/{account_id}",
-    )
-    for url in endpoints:
-        try:
-            resp = request_with_retries(session, "GET", url, headers=headers, timeout=30)
-            if resp.status_code in (404, 405):
-                continue
-            resp.raise_for_status()
-            data = resp.json()
-        except (RequestException, ValueError):
-            continue
-        if not isinstance(data, dict):
-            continue
-        record = data.get("data") if isinstance(data.get("data"), dict) else data
-        normalized = normalize_admin_user(record)
-        if normalized and normalized.get("last_active"):
-            return normalized
-    return None
+    url = f"{ADMIN_API_BASE_URL}/orgs/{org_id}/directory/users/{account_id}/last-active-dates"
+    try:
+        resp = request_with_retries(session, "GET", url, headers=headers, timeout=30)
+        if resp.status_code in (404, 405):
+            return None
+        resp.raise_for_status()
+        data = resp.json()
+    except (RequestException, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    record = data.get("data") if isinstance(data.get("data"), dict) else data
+    if not isinstance(record, dict):
+        return None
+    last_active = extract_last_active(record)
+    if not last_active:
+        return None
+    return {
+        "last_active": last_active,
+        "product_access": record.get("product_access") or record.get("productAccess") or [],
+    }
 
 
 def load_all_site_users(headers, session=None, site=None):
@@ -834,7 +835,8 @@ def main():
         group_users = load_all_product_group_users(site_headers, session=session, site=site)
         all_users = merge_org_users(org_users, directory_users, site_users, group_users)
         for u in all_users:
-            if u.get("last_active") or normalize_account_type(u.get("account_type")) == "managed":
+            account_status = (u.get("account_status") or "").lower()
+            if u.get("last_active") or account_status != "active":
                 continue
             activity = get_admin_user_activity(org_id, u.get("account_id"), org_headers, session=session)
             if activity and activity.get("last_active"):
