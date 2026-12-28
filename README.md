@@ -59,6 +59,8 @@ Use `python AtlSuspendActiveUsers.py --help` for the complete option list. If an
 Behavior notes
 --------------
 - Date mode combines managed organization users from `GET /admin/v1/orgs/{org_id}/users` with Jira site users from `GET /rest/api/3/users/search` and product access group members from `GET /rest/api/3/group/member`. Organization responses use `links.next` pagination; site and group responses use paginated requests. The lists are merged by account ID, preserving organization activity data when both sources contain the same account.
+- External/directory users are discovered through `GET /admin/v1/orgs/{org_id}/directory/users`, with `POST /admin/v1/orgs/{org_id}/directory/users/search` used as a fallback search endpoint when directory listing is unavailable or empty.
+- Directory records and site records are merged by account ID. The latest non-empty `last_active` value is retained across organization, directory, site, and product-access data. When an external or site-only account still has no activity date, the script performs per-account activity lookups against organization and directory user detail endpoints.
 - Site and product-group users without a visible email are retained with the stable identifier `<account_id>@external.atlassian`.
 - App principals, JSM portal customers, and accounts whose ID starts with `qm:` are excluded from site discovery because they cannot be suspended through the organization APIs.
 - Invited accounts are skipped by default; `--include-invited` includes invited accounts older than the cutoff or never active, and routes them through directory suspension.

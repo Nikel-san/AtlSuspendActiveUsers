@@ -240,9 +240,102 @@ def parse_last_active(last_active_str):
     try:
         # handle various ISO formats from the API
         clean = last_active_str.replace('Z', '+00:00')
-        return datetime.fromisoformat(clean)
+        parsed = datetime.fromisoformat(clean)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc)
     except (ValueError, TypeError):
         return None
+
+
+def extract_last_active(record):
+    """Extract the most recent activity timestamp from an Admin or directory user record."""
+    candidates = [
+        record.get("last_active"),
+        record.get("lastActive"),
+        record.get("last_active_date"),
+        record.get("lastActiveDate"),
+        record.get("lastActiveTime"),
+        record.get("activity", {}).get("lastActive") if isinstance(record.get("activity"), dict) else None,
+    ]
+    product_access = (
+        record.get("product_access")
+        or record.get("productAccess")
+        or record.get("access")
+        or []
+    )
+    if isinstance(product_access, list):
+        for product in product_access:
+            if isinstance(product, dict):
+                candidates.extend([
+                    product.get("last_active"),
+                    product.get("lastActive"),
+                    product.get("last_active_date"),
+                    product.get("lastActiveDate"),
+                    product.get("lastActiveTime"),
+                ])
+    valid = [
+        value for value in candidates
+        if value and parse_last_active(value) is not None
+    ]
+    if not valid:
+        return None
+    return max(
+        valid,
+        key=lambda value: parse_last_active(value),
+    )
+
+
+def normalize_admin_user(record, default_account_type="managed"):
+    """Normalize an organization or directory user record."""
+    account = record.get("account") if isinstance(record.get("account"), dict) else {}
+    email = record.get("email") or record.get("emailAddress") or account.get("email") or account.get("emailAddress")
+    account_id = (
+        record.get("account_id")
+        or record.get("accountId")
+        or account.get("accountId")
+        or account.get("account_id")
+    )
+    if not email and not account_id:
+        return None
+    account_status = (
+        record.get("account_status")
+        or record.get("accountStatus")
+        or record.get("status")
+        or account.get("accountStatus")
+        or account.get("status")
+        or ""
+    )
+    if "is_managed" in record:
+        account_type = "managed" if record["is_managed"] else "external"
+    elif "managed" in record:
+        account_type = "managed" if record["managed"] else "external"
+    else:
+        account_type = (
+            record.get("account_type")
+            or record.get("accountType")
+            or account.get("accountType")
+            or default_account_type
+        )
+        if normalize_account_type(account_type) == "managed":
+            account_type = "managed"
+        elif normalize_account_type(account_type) == "external":
+            account_type = "external"
+    product_access = (
+        record.get("product_access")
+        or record.get("productAccess")
+        or record.get("access")
+        or []
+    )
+    return {
+        "email": email or (f"{account_id}@external.atlassian" if account_id else ""),
+        "account_id": account_id,
+        "name": record.get("name") or record.get("displayName") or account.get("name") or account.get("displayName") or "",
+        "account_status": account_status,
+        "account_type": account_type,
+        "last_active": extract_last_active(record),
+        "product_access": product_access,
+    }
 
 
 def load_all_org_users(org_id, headers, session=None):
@@ -307,6 +400,96 @@ def load_all_org_users(org_id, headers, session=None):
 
     print(f"  Loaded {len(all_users)} users across {page} pages.")
     return all_users
+
+
+def load_all_directory_users(org_id, headers, session=None):
+    """Load external/directory users and activity metadata through organization directory endpoints."""
+    all_users = []
+    url = f"{ADMIN_API_BASE_URL}/orgs/{org_id}/directory/users"
+    page = 0
+    while url:
+        page += 1
+        try:
+            resp = request_with_retries(session, "GET", url, headers=headers, timeout=30)
+            if resp.status_code in (404, 405):
+                break
+            resp.raise_for_status()
+            data = resp.json()
+        except (RequestException, ValueError) as exc:
+            warn(f"Could not load organization directory users: {exc}")
+            break
+        records = data.get("data") if isinstance(data, dict) else data
+        if not isinstance(records, list):
+            records = []
+        for record in records:
+            if not isinstance(record, dict):
+                continue
+            normalized = normalize_admin_user(record, default_account_type="external")
+            if normalized:
+                all_users.append(normalized)
+        next_link = data.get("links", {}).get("next") if isinstance(data, dict) else None
+        url = next_link if next_link else None
+
+    if not all_users:
+        search_url = f"{ADMIN_API_BASE_URL}/orgs/{org_id}/directory/users/search"
+        try:
+            resp = request_with_retries(
+                session,
+                "POST",
+                search_url,
+                headers=headers,
+                json={"query": "", "limit": 1000},
+                timeout=30,
+            )
+            if resp.status_code not in (404, 405):
+                resp.raise_for_status()
+                data = resp.json()
+                records = data.get("data") if isinstance(data, dict) else data
+                if not isinstance(records, list):
+                    records = []
+                for record in records:
+                    if isinstance(record, dict):
+                        normalized = normalize_admin_user(record, default_account_type="external")
+                        if normalized:
+                            all_users.append(normalized)
+        except (RequestException, ValueError) as exc:
+            warn(f"Could not search organization directory users: {exc}")
+
+    unique = {}
+    for user in all_users:
+        key = user.get("account_id") or user.get("email", "").lower()
+        if key:
+            unique[key] = user
+    all_users = list(unique.values())
+    if all_users:
+        print(f"  Loaded {len(all_users)} organization directory users.")
+    return all_users
+
+
+def get_admin_user_activity(org_id, account_id, headers, session=None):
+    """Fetch activity details for one account from organization or directory endpoints."""
+    if not account_id:
+        return None
+    endpoints = (
+        f"{ADMIN_API_BASE_URL}/orgs/{org_id}/users/{account_id}",
+        f"{ADMIN_API_BASE_URL}/orgs/{org_id}/directory/users/{account_id}",
+    )
+    for url in endpoints:
+        try:
+            resp = request_with_retries(session, "GET", url, headers=headers, timeout=30)
+            if resp.status_code in (404, 405):
+                continue
+            resp.raise_for_status()
+            data = resp.json()
+        except (RequestException, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        record = data.get("data") if isinstance(data.get("data"), dict) else data
+        normalized = normalize_admin_user(record)
+        if normalized and normalized.get("last_active"):
+            return normalized
+    return None
 
 
 def load_all_site_users(headers, session=None, site=None):
@@ -434,10 +617,17 @@ def merge_org_users(*user_lists):
             if not key:
                 continue
             existing = merged.get(key, {})
+            existing_activity = parse_last_active(existing.get("last_active"))
+            incoming_activity = parse_last_active(user.get("last_active"))
+            best_activity = existing.get("last_active")
+            if incoming_activity is not None and (
+                existing_activity is None or incoming_activity > existing_activity
+            ):
+                best_activity = user["last_active"]
             merged[key] = {
-                "last_active": None,
                 **existing,
                 **{field: value for field, value in user.items() if value not in (None, "", [])},
+                "last_active": best_activity,
             }
     return list(merged.values())
 
@@ -639,9 +829,18 @@ def main():
     else:
         print(f"Loading all organization users from org {org_id}...")
         org_users = load_all_org_users(org_id, org_headers, session=session)
+        directory_users = load_all_directory_users(org_id, org_headers, session=session)
         site_users = load_all_site_users(site_headers, session=session, site=site)
         group_users = load_all_product_group_users(site_headers, session=session, site=site)
-        all_users = merge_org_users(org_users, site_users, group_users)
+        all_users = merge_org_users(org_users, directory_users, site_users, group_users)
+        for u in all_users:
+            if u.get("last_active") or normalize_account_type(u.get("account_type")) == "managed":
+                continue
+            activity = get_admin_user_activity(org_id, u.get("account_id"), org_headers, session=session)
+            if activity and activity.get("last_active"):
+                u["last_active"] = activity["last_active"]
+                if not u.get("product_access") and activity.get("product_access"):
+                    u["product_access"] = activity["product_access"]
         if not all_users:
             print("No users found in org.")
             return
